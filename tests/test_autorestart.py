@@ -120,6 +120,10 @@ class ServiceInstallerTests(unittest.TestCase):
                 ["bash", str(script), "--dry-run"],
                 check=True, capture_output=True, text=True,
             )
+            disk_preview = subprocess.run(
+                ["bash", str(script), "--with-disk-check", "--dry-run"],
+                check=True, capture_output=True, text=True,
+            )
 
             directives = result.stdout.splitlines()
             self.assertIn("RestartPreventExitStatus=69 78", directives)
@@ -128,6 +132,12 @@ class ServiceInstallerTests(unittest.TestCase):
             self.assertIn("PrivateTmp=yes", directives)
             self.assertIn("ProtectSystem=strict", directives)
             self.assertIn(f"ReadWritePaths={root}", directives)
+            self.assertNotIn("scripts.check_disk", result.stdout)
+            self.assertIn("# de-project-2-disk.service\n", disk_preview.stdout)
+            self.assertIn("# de-project-2-disk.timer\n", disk_preview.stdout)
+            for directive in ["Type=oneshot", f"ExecStart={python} -B -m scripts.check_disk",
+                              "OnBootSec=5min", "OnUnitActiveSec=10min", "Persistent=true"]:
+                self.assertIn(directive, disk_preview.stdout.splitlines())
 
 
 if __name__ == "__main__":

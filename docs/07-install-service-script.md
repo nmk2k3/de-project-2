@@ -127,3 +127,7 @@ sudo systemctl disable --now de-project-2-etl.service
 ```
 
 For routine starts and stops, use `systemctl` directly.
+
+## F. Optional disk timer
+
+Add `--with-disk-check` to include `de-project-2-disk.service` and `de-project-2-disk.timer`. With `--dry-run`, the installer prints the three units with their filenames. An install with `--with-disk-check` enables the timer for boot. Start it with `sudo systemctl start de-project-2-disk.timer`. See [disk monitoring setup and live verification](09-monitoring.md#phase-c--set-up-the-disk-timer).

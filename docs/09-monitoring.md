@@ -44,3 +44,50 @@ The pipeline sends no progress pings during security cooldown and no terminal pi
 4. Run `sudo systemctl start de-project-2-etl.service` and confirm that the next progress ping brings the check back to **Up**.
 
 If the dashboard has no pings, use `sudo journalctl -u de-project-2-etl.service -n 50 --no-pager` to confirm the service is using the intended checkout, has saved a checkpoint, and has no `Heartbeat warning` lines. Check the ping URL and HTTPS connectivity from WSL if warning lines appear.
+
+## Phase C — Set up the disk timer
+
+Enable the timer after the ETL check is receiving progress pings and the overdue-alert test above passes. The disk check monitors free space on the filesystem holding the project and acts as a second signal that WSL is alive.
+
+1. Create a **separate** check on Healthchecks.io, for example `tiki-etl-wsl-disk`. Use a **Simple** schedule with **Period = 15 minutes** and **Grace Time = 15 minutes**. Enable the email or Telegram integration on this check too.
+2. Add its own base Ping URL to your existing `.env`. Keep `HEARTBEAT_URL` pointing at the ETL check.
+
+```dotenv
+DISK_HEARTBEAT_URL=https://hc-ping.com/REPLACE_WITH_YOUR_DISK_CHECK_UUID
+```
+
+3. From the project root, preview all three units, then install them and start the disk timer.
+
+```bash
+bash scripts/install_service.sh --dry-run --with-disk-check
+bash scripts/install_service.sh --with-disk-check
+sudo systemctl start de-project-2-disk.timer
+systemctl list-timers --all de-project-2-disk.timer
+```
+
+The installer enables the timer for WSL boot. Starting a timer after WSL has been up for more than five minutes may trigger its first check immediately. After the first run, expect a check about every ten minutes while WSL is running. The service's default threshold is **1,024 MiB** free. A check below that threshold sends `/fail` and exits `2`. A passing check sends a success ping and exits `0`. When `DISK_HEARTBEAT_URL` is blank, the check prints the same result locally to the journal with the same exit status.
+
+### Verify the timer and the low-space alert
+
+Check the next scheduled run and watch the disk service journal. Expect a `Disk space OK` line and an event on the **disk** dashboard check. Check again after about ten minutes to confirm that the timer is repeating.
+
+```bash
+systemctl list-timers --all de-project-2-disk.timer
+sudo journalctl -u de-project-2-disk.service -n 20 --no-pager
+```
+
+To test the failure path without filling the disk, temporarily use a threshold higher than the current free space for one manual run. This sends a real alert to the disk check's enabled integrations.
+
+```bash
+disk_test_min=$(.venv/bin/python -c 'import shutil; print(shutil.disk_usage(".").free // (1024**2) + 1024)')
+.venv/bin/python -m scripts.check_disk --min-free-mib "$disk_test_min"
+echo "$?"  # Expected: 2
+```
+
+Confirm the dashboard receives `/fail` with the free space in MiB, then run the normal check to restore the check to **Up** if at least 1,024 MiB is available.
+
+```bash
+.venv/bin/python -m scripts.check_disk
+```
+
+To disable scheduled checks, run `sudo systemctl disable --now de-project-2-disk.timer`. Pause the disk check on the dashboard as well if you intend to stop receiving overdue alerts. The ETL service and its progress check operate independently.

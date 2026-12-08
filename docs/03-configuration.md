@@ -30,6 +30,7 @@ MAX_SECURITY_RETRIES=2
 MAX_NETWORK_RETRIES=2
 RETRY_BASE_DELAY=2
 HEARTBEAT_URL=
+DISK_HEARTBEAT_URL=
 ```
 
 The last two retry settings are supported by `config.py`; they may be absent from older `.env.example` files because they also have built-in defaults.
@@ -47,6 +48,7 @@ The last two retry settings are supported by `config.py`; they may be absent fro
 | `MAX_NETWORK_RETRIES` | `2` | Additional transient network/5xx attempts |
 | `RETRY_BASE_DELAY` | `2` | Exponential backoff starts at 2 seconds, then 4 seconds |
 | `HEARTBEAT_URL` | empty | Absolute HTTP(S) ping URL for ETL progress and outcomes. Blank disables requests. See [monitoring setup](09-monitoring.md). |
+| `DISK_HEARTBEAT_URL` | empty | Absolute HTTP(S) ping URL for a separate disk check. Blank keeps the disk check local. See [disk monitoring](09-monitoring.md#phase-c--set-up-the-disk-timer). |
 
 Settings validation applies both to `.env` loading and direct `Settings` construction. Batch size, checkpoint interval and request timeout must be positive integers; retry counts must be nonnegative integers. Delays must be finite and nonnegative. `API_URL` must be an absolute HTTP(S) URL and `CSV_FILE` cannot be blank.
 

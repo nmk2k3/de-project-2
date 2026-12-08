@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install a systemd unit for the current WSL Ubuntu user. Does not start it.
+# Install systemd units for the current WSL Ubuntu user.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -7,8 +7,23 @@ PROJECT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 PYTHON_PATH="$PROJECT_DIR/.venv/bin/python"
 CURRENT_USER="$(id -un)"
 SERVICE_NAME="de-project-2-etl.service"
+DISK_SERVICE="de-project-2-disk.service"
+DISK_TIMER="de-project-2-disk.timer"
+DRY_RUN=false
+WITH_DISK_CHECK=false
 
-if [[ "${1:-}" != "--dry-run" && "$EUID" -eq 0 ]]; then
+for option in "$@"; do
+    case "$option" in
+        --dry-run) DRY_RUN=true ;;
+        --with-disk-check) WITH_DISK_CHECK=true ;;
+        *)
+            echo "Usage: $0 [--dry-run] [--with-disk-check]" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if ! "$DRY_RUN" && [[ "$EUID" -eq 0 ]]; then
     echo "Run as your normal Linux user (script will use sudo when needed)." >&2
     exit 1
 fi
@@ -20,7 +35,7 @@ if [[ "$PROJECT_DIR" == *' '* ]]; then
     echo "This installer expects a project path without spaces." >&2
     exit 1
 fi
-if [[ "${1:-}" != "--dry-run" && "$(ps -p 1 -o comm= | tr -d '[:space:]')" != "systemd" ]]; then
+if ! "$DRY_RUN" && [[ "$(ps -p 1 -o comm= | tr -d '[:space:]')" != "systemd" ]]; then
     echo "systemd is not PID 1. Enable it in /etc/wsl.conf and restart WSL first." >&2
     exit 1
 fi
@@ -55,8 +70,47 @@ WantedBy=multi-user.target
 EOF
 )
 
-if [[ "${1:-}" == "--dry-run" ]]; then
-    printf '%s\n' "$UNIT_CONTENT"
+if "$WITH_DISK_CHECK"; then
+    DISK_SERVICE_CONTENT=$(cat <<EOF
+[Unit]
+Description=Check ETL project disk space
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=$CURRENT_USER
+WorkingDirectory=$PROJECT_DIR
+ExecStart=$PYTHON_PATH -B -m scripts.check_disk
+TimeoutStartSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+UMask=0077
+EOF
+    )
+    DISK_TIMER_CONTENT=$(cat <<EOF
+[Unit]
+Description=Run ETL project disk check periodically
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+    )
+fi
+
+if "$DRY_RUN"; then
+    if "$WITH_DISK_CHECK"; then
+        printf '# %s\n%s\n\n' "$SERVICE_NAME" "$UNIT_CONTENT" \
+            "$DISK_SERVICE" "$DISK_SERVICE_CONTENT" "$DISK_TIMER" "$DISK_TIMER_CONTENT"
+    else
+        printf '%s\n' "$UNIT_CONTENT"
+    fi
     exit 0
 fi
 
@@ -69,8 +123,17 @@ if [[ -e "$UNIT_PATH" ]]; then
     echo "Updating $SERVICE_NAME. Applying an update requires sudo systemctl daemon-reload (run by this installer) and a manual sudo systemctl restart $SERVICE_NAME."
 fi
 printf '%s\n' "$UNIT_CONTENT" | sudo tee "$UNIT_PATH" >/dev/null
+if "$WITH_DISK_CHECK"; then
+    printf '%s\n' "$DISK_SERVICE_CONTENT" | sudo tee "/etc/systemd/system/$DISK_SERVICE" >/dev/null
+    printf '%s\n' "$DISK_TIMER_CONTENT" | sudo tee "/etc/systemd/system/$DISK_TIMER" >/dev/null
+fi
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE_NAME"
 echo "Installed and enabled $SERVICE_NAME."
 echo "To start: sudo systemctl start $SERVICE_NAME"
 echo "To view logs: journalctl -u $SERVICE_NAME -f -o cat"
+if "$WITH_DISK_CHECK"; then
+    sudo systemctl enable "$DISK_TIMER"
+    echo "Installed $DISK_SERVICE and enabled $DISK_TIMER."
+    echo "To start the timer: sudo systemctl start $DISK_TIMER"
+fi
