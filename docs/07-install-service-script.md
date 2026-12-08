@@ -23,8 +23,8 @@ The dry-run prints the unit without calling `sudo` or changing systemd.
 | `PROJECT_DIR="$(cd ... && pwd -P)"` | Resolve the project root from the script's parent directory |
 | `PYTHON_PATH="$PROJECT_DIR/.venv/bin/python"` | Point systemd at the project's own virtual environment |
 | `CURRENT_USER="$(id -un)"` | Use the Linux account running the installer as the service account |
-| `SERVICE_NAME="tiki-etl.service"` | **Hardcoded unit name** the installer will create; verify before deploying |
-| `EUID` check | Reject running the entire script as root; it uses `sudo` only for systemd operations |
+| `SERVICE_NAME="de-project-2-etl.service"` | Unit name the installer writes |
+| `EUID` check | Require a normal Linux user for installation and allow root to preview with `--dry-run` |
 | `-x "$PYTHON_PATH"`, `-f "$PROJECT_DIR/main.py"` | Stop if virtual-environment Python or the entry point is missing |
 | Check project path for spaces | Reject unsupported paths with spaces (simple unquoted ExecStart rendering) |
 | `ps -p 1 -o comm=` | Require `systemd` to be PID 1, except for dry-run |
@@ -55,7 +55,12 @@ WorkingDirectory=<absolute-project-dir>
 ExecStart=<absolute-project-dir>/.venv/bin/python -u <absolute-project-dir>/main.py
 Restart=on-failure
 RestartSec=300
-RestartPreventExitStatus=78
+RestartPreventExitStatus=69 78
+SuccessExitStatus=143
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=<absolute-project-dir>
 TimeoutStopSec=60
 KillSignal=SIGTERM
 Environment=PYTHONUNBUFFERED=1
@@ -79,46 +84,46 @@ WantedBy=multi-user.target
 - `ExecStart`: start the virtual-environment interpreter with `-u main.py`.
 - `Restart=on-failure`: retry after crashes and nonzero exits, except prevented statuses and explicit stops.
 - `RestartSec=300`: wait **300 seconds (5 minutes)** before restarting.
-- `RestartPreventExitStatus=78`: do not restart if state/configuration is invalid or a second instance was detected.
+- `RestartPreventExitStatus=69 78`: prevent automatic restart after a persistent security challenge or a configuration/state error, including a second instance.
+- `SuccessExitStatus=143`: count the pipeline's graceful SIGTERM exit as success.
+- `NoNewPrivileges=yes` and `PrivateTmp=yes`: prevent privilege escalation and isolate the service's temporary directories.
+- `ProtectSystem=strict` makes the filesystem read-only for the service, with `ReadWritePaths` allowing project writes. `checkpoint.json`, `output/`, `logs/`, `.pipeline.lock`, `debug_response.html` and `__pycache__/` are under the project directory.
 - `TimeoutStopSec=60`: allow up to 60 seconds for graceful shutdown; systemd may then force termination.
 - `KillSignal=SIGTERM`: request a graceful stop so the Python handler can checkpoint.
 - `Environment=PYTHONUNBUFFERED=1`: flush logs promptly; similar purpose to Python `-u`.
 - `UMask=0077`: new files are private to the service user by default.
 
+| Pipeline exit status | Meaning | Automatic restart |
+|---|---|---|
+| `0` | Completed or stopped with Ctrl+C | No |
+| `69` | Persistent security challenge | No |
+| `75` | Temporary failure after retries | Yes, after 300 seconds |
+| `78` | Configuration/state error or another instance holds the lock | No |
+| `143` | Graceful SIGTERM | No, treated as a clean exit |
+
 ### `[Install]` — startup integration
 
 `WantedBy=multi-user.target` allows `systemctl enable` to arrange startup when the Ubuntu WSL distribution boots. Windows must still launch the distribution; see [service setup](06-service-setup.md).
 
-## D. Important naming mismatch on this machine
+## D. Update an existing installation
 
-Your already-running unit is:
-
-```text
-de-project-2-etl.service
-```
-
-But this script has:
-
-```bash
-SERVICE_NAME="tiki-etl.service"
-```
-
-**Do not execute it unchanged on the existing deployment.** Doing so creates a separate unit file and enabling/running both could target the same `checkpoint.json` and `output/`. Before reinstallation, inspect the current unit:
+Review the installed unit and the proposed update before replacing the unit file.
 
 ```bash
 sudo systemctl cat de-project-2-etl.service
+bash scripts/install_service.sh --dry-run
 ```
 
-If you deliberately want the installer to manage the **existing** unit name, first back up/review the existing unit, stop the service during maintenance, change `SERVICE_NAME` to `de-project-2-etl.service`, run the install script, and check the generated unit. Do not change the service name just for documentation or routine ETL monitoring.
+Run the installer to write the updated unit and reload systemd with `sudo systemctl daemon-reload`. Restart the service manually during maintenance with `sudo systemctl restart de-project-2-etl.service` to apply the update.
 
 ## E. Installer versus service management
 
 ```bash
 bash scripts/install_service.sh --dry-run  # Review only
-bash scripts/install_service.sh            # Create + enable tiki-etl.service
-sudo systemctl start tiki-etl.service      # Start (separate action)
-sudo systemctl stop tiki-etl.service       # Gracefully stop
-sudo systemctl disable --now tiki-etl.service  # Stop + disable
+bash scripts/install_service.sh            # Write and enable the unit
+sudo systemctl start de-project-2-etl.service
+sudo systemctl stop de-project-2-etl.service
+sudo systemctl disable --now de-project-2-etl.service
 ```
 
-These are **fresh-install examples**. On your already configured machine, substitute `de-project-2-etl.service` for direct `systemctl` operations; do **not** run the installer again merely to start/restart the existing service.
+For routine starts and stops, use `systemctl` directly.

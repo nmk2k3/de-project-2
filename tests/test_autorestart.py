@@ -1,7 +1,10 @@
 """Offline verification of service-friendly exit codes and checkpoint recovery."""
 import fcntl
 import json
+import shutil
 import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,7 +58,7 @@ class AutoRestartTests(unittest.TestCase):
             self.assertEqual(client.fetch.call_args_list[0].args[0], "102")
             self.assertEqual(load_checkpoint(self.settings, 3, fingerprint_ids(self.ids)), 3)
 
-    def test_access_challenge_does_not_signal_auto_restart(self):
+    def test_access_challenge_preserves_resume_cursor(self):
         with patch("app.pipeline.ProductClient") as cls:
             cls.return_value.fetch.side_effect = SecurityChallengeError(
                 "BytePlus", http_status=200, curl_exit_code=0
@@ -68,7 +71,7 @@ class AutoRestartTests(unittest.TestCase):
         with patch("main.load_settings", return_value=self.settings), patch("main.run_pipeline") as run:
             for state, expected in [
                 (PipelineResult.COMPLETED, 0),
-                (PipelineResult.SECURITY_PAUSED, 0),
+                (PipelineResult.SECURITY_PAUSED, 69),
                 (PipelineResult.INTERRUPTED, 0),
                 (PipelineResult.TRANSIENT_EXHAUSTED, 75),
             ]:
@@ -78,7 +81,7 @@ class AutoRestartTests(unittest.TestCase):
             run.side_effect = ValueError("Corrupt checkpoint")
             self.assertEqual(entrypoint.main(), 78)
 
-    def test_sigterm_saves_progress_and_requests_restart(self):
+    def test_sigterm_saves_progress_and_returns_143(self):
         with patch("main.load_settings", return_value=self.settings), \
              patch("app.pipeline.ProductClient") as cls:
             def simulate_request(pid):
@@ -97,6 +100,34 @@ class AutoRestartTests(unittest.TestCase):
                  patch("main.run_pipeline") as run:
                 self.assertEqual(entrypoint.main(), 78)
                 run.assert_not_called()
+
+
+class ServiceInstallerTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("bash"), "Bash is required for installer dry-run")
+    def test_dry_run_renders_exit_status_and_write_permissions(self):
+        project = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            script = root / "scripts" / "install_service.sh"
+            script.parent.mkdir()
+            shutil.copyfile(project / "scripts" / script.name, script)
+            python = root / ".venv" / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.symlink_to(sys.executable)
+            (root / "main.py").touch()
+
+            result = subprocess.run(
+                ["bash", str(script), "--dry-run"],
+                check=True, capture_output=True, text=True,
+            )
+
+            directives = result.stdout.splitlines()
+            self.assertIn("RestartPreventExitStatus=69 78", directives)
+            self.assertIn("SuccessExitStatus=143", directives)
+            self.assertIn("NoNewPrivileges=yes", directives)
+            self.assertIn("PrivateTmp=yes", directives)
+            self.assertIn("ProtectSystem=strict", directives)
+            self.assertIn(f"ReadWritePaths={root}", directives)
 
 
 if __name__ == "__main__":

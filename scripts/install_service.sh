@@ -8,7 +8,7 @@ PYTHON_PATH="$PROJECT_DIR/.venv/bin/python"
 CURRENT_USER="$(id -un)"
 SERVICE_NAME="de-project-2-etl.service"
 
-if [[ "$EUID" -eq 0 ]]; then
+if [[ "${1:-}" != "--dry-run" && "$EUID" -eq 0 ]]; then
     echo "Run as your normal Linux user (script will use sudo when needed)." >&2
     exit 1
 fi
@@ -39,7 +39,12 @@ WorkingDirectory=$PROJECT_DIR
 ExecStart=$PYTHON_PATH -u $PROJECT_DIR/main.py
 Restart=on-failure
 RestartSec=300
-RestartPreventExitStatus=78
+RestartPreventExitStatus=69 78
+SuccessExitStatus=143
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=$PROJECT_DIR
 TimeoutStopSec=60
 KillSignal=SIGTERM
 Environment=PYTHONUNBUFFERED=1
@@ -59,9 +64,13 @@ fi
 if pgrep -u "$CURRENT_USER" -f "[p]ython.*$PROJECT_DIR/main.py" >/dev/null; then
     echo "A manual pipeline process seems active. Stop it before starting the service." >&2
 fi
-printf '%s\n' "$UNIT_CONTENT" | sudo tee "/etc/systemd/system/$SERVICE_NAME" >/dev/null
+UNIT_PATH="/etc/systemd/system/$SERVICE_NAME"
+if [[ -e "$UNIT_PATH" ]]; then
+    echo "Updating $SERVICE_NAME. Applying an update requires sudo systemctl daemon-reload (run by this installer) and a manual sudo systemctl restart $SERVICE_NAME."
+fi
+printf '%s\n' "$UNIT_CONTENT" | sudo tee "$UNIT_PATH" >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE_NAME"
-echo "Installed and enabled $SERVICE_NAME. It is NOT started yet."
+echo "Installed and enabled $SERVICE_NAME."
 echo "To start: sudo systemctl start $SERVICE_NAME"
 echo "To view logs: journalctl -u $SERVICE_NAME -f -o cat"

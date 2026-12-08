@@ -7,8 +7,9 @@
 | HTTP 404 | `failed_404.jsonl` | Record and advance; no retry | Service keeps running |
 | Non-retryable HTTP error / transform failure | `failed_other.jsonl` | Record and advance | Service keeps running |
 | Temporary cURL failure / HTTP 5xx | `failed_other.jsonl` if all retries fail | Retry with exponential backoff; persist current cursor if exhausted | Exit 75; restart after 5 min |
-| Security HTML, 403, 429 | `failed_other.jsonl` | Pause 120s and retry bounded times; if still blocked, persist current cursor and stop | Exit 0; **no automatic restart** |
-| Clean `Ctrl+C` / `systemctl stop` | Journal for progress message | Save partial state and cursor | Intentional service stop does not auto-restart |
+| Security HTML, 403, 429 | `failed_other.jsonl` | Pause 120s and retry bounded times; if still blocked, persist current cursor and stop | Exit 69, restart prevented |
+| All IDs processed | Journal for completion message | Finish the final batch | Exit 0, no restart |
+| Clean `Ctrl+C` / `systemctl stop` | Journal for progress message | Save partial state and cursor | Exit 0 for `Ctrl+C`, exit 143 for SIGTERM, both treated as clean exits |
 | SIGKILL / power outage | Journal may show crash; Python cannot log the final event | Recover from last durable checkpoint at next boot | Restart on failure, or at next WSL startup |
 | Corrupt checkpoint / CSV mismatch | stderr/journal | Stop rather than risk incorrect data | Exit 78, restart prevented |
 
@@ -39,7 +40,7 @@ sudo journalctl -u de-project-2-etl.service -n 50 --no-pager
 sudo systemctl cat de-project-2-etl.service
 ```
 
-Check that the service's `ExecStart`, `User` and `WorkingDirectory` match the real repository and venv. Do not assume the installer-created `tiki-etl.service` is the same as your existing unit.
+Check that the service's `ExecStart`, `User`, `WorkingDirectory` and `ReadWritePaths` match the real repository and venv. For journal logs from previous boots, see [persistent journal setup](06-service-setup.md#keep-logs-across-reboots-giữ-log-qua-reboot).
 
 ### BytePlus detected
 

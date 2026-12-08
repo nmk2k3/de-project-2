@@ -1,9 +1,10 @@
 """Process entry point for the ETL service and manual runs.
 
-Exit 0: finished, Ctrl+C, or paused by an access/security challenge.
+Exit 0: finished or stopped with Ctrl+C.
+Exit 69: paused by an access/security challenge; systemd does not restart.
 Exit 75: temporary network/server failure; supervisor may restart later.
 Exit 78: permanent configuration/state problem; fix before restarting.
-Exit 143: SIGTERM; progress saved, supervisor may restart unless explicitly stopped.
+Exit 143: SIGTERM; progress saved, systemd treats this as a clean exit.
 """
 import signal
 import sys
@@ -40,9 +41,10 @@ def main() -> int:
 
     if _sigterm_requested:
         return 143
+    if outcome == PipelineResult.SECURITY_PAUSED:
+        return 69
     if outcome == PipelineResult.TRANSIENT_EXHAUSTED:
         return 75
-    # BytePlus pause is an intentional STOP: don't auto-retry indefinitely.
     return 0
 
 
