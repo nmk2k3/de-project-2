@@ -10,6 +10,25 @@ from dotenv import load_dotenv
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 
+def validate_heartbeat_url(url: str, name: str) -> None:
+    if url:
+        try:
+            parts = urlsplit(url)
+            if (parts.scheme in ("http", "https") and parts.hostname
+                    and (parts.port is None or parts.port > 0)
+                    and not any(char.isspace() for char in url)):
+                return
+        except ValueError:
+            pass
+        raise ValueError(f"{name} must be empty or an absolute HTTP or HTTPS URL")
+
+
+def heartbeat_url_from_env(name: str = "HEARTBEAT_URL") -> str:
+    url = os.getenv(name, "").strip()
+    validate_heartbeat_url(url, name)
+    return url
+
+
 @dataclass(frozen=True)
 class Settings:
     root: Path
@@ -23,6 +42,7 @@ class Settings:
     max_security_retries: int
     max_network_retries: int = 2
     retry_base_delay: float = 2.0
+    heartbeat_url: str = ""
 
     def __post_init__(self) -> None:
         """Validate direct construction as well as environment-loaded settings."""
@@ -42,6 +62,7 @@ class Settings:
         url = urlsplit(self.api_url)
         if url.scheme not in ("http", "https") or not url.hostname:
             raise ValueError("API_URL must be an absolute HTTP or HTTPS URL")
+        validate_heartbeat_url(self.heartbeat_url, "HEARTBEAT_URL")
 
     @property
     def output_dir(self) -> Path:
@@ -77,4 +98,5 @@ def load_settings() -> Settings:
         max_security_retries=int(os.getenv("MAX_SECURITY_RETRIES", "2")),
         max_network_retries=int(os.getenv("MAX_NETWORK_RETRIES", "2")),
         retry_base_delay=float(os.getenv("RETRY_BASE_DELAY", "2")),
+        heartbeat_url=heartbeat_url_from_env(),
     )

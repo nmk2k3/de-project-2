@@ -28,6 +28,9 @@ class ConfigurationTests(unittest.TestCase):
             ("RETRY_BASE_DELAY", "inf"), ("MAX_SECURITY_RETRIES", "-1"),
             ("MAX_NETWORK_RETRIES", "-1"), ("CSV_FILE", " "),
             ("API_URL", ""), ("API_URL", "ftp://example.com/products"),
+            ("HEARTBEAT_URL", "//example.com/check"),
+            ("HEARTBEAT_URL", "ftp://example.com/check"),
+            ("HEARTBEAT_URL", "https://example.com:bad/check"),
         ]:
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                 self.load({name: value})
@@ -39,9 +42,16 @@ class ConfigurationTests(unittest.TestCase):
             ("max_network_retries", 1.5), ("max_security_retries", True),
             ("request_delay", float("nan")), ("security_retry_delay", float("inf")),
             ("retry_base_delay", -1),
+            ("heartbeat_url", "https:///missing-host"),
         ]:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, name.upper()):
                 replace(settings, **{name: value})
+
+    def test_heartbeat_url_defaults_to_empty_and_accepts_http_urls(self):
+        self.assertEqual(self.load().heartbeat_url, "")
+        self.assertEqual(self.load({"HEARTBEAT_URL": " "}).heartbeat_url, "")
+        self.assertEqual(self.load({"HEARTBEAT_URL": "https://example.com/check"}).heartbeat_url,
+                         "https://example.com/check")
 
     def test_zero_delays_and_retry_counts_are_valid(self):
         settings = self.load({

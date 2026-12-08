@@ -6,6 +6,7 @@ import pandas as pd
 
 from .client import FetchError, ProductClient, SecurityChallengeError, RetryExhaustedError
 from .config import Settings
+from .heartbeat import Heartbeat
 from .storage import (
     finish_batch,
     fingerprint_ids,
@@ -63,7 +64,7 @@ def _wait_for_security_retry(settings: Settings, retries: int,
 
 def _run_batch(settings: Settings, client: ProductClient, product_ids: list[str],
                batch_start: int, checkpoint_index: int,
-               ids_fingerprint: str) -> PipelineResult | None:
+               ids_fingerprint: str, heartbeat: Heartbeat) -> PipelineResult | None:
     """Commit one batch, or save its cursor and return an early-stop outcome."""
     total_ids = len(product_ids)
     batch_end = min(batch_start + settings.batch_size, total_ids)
@@ -132,6 +133,7 @@ def _run_batch(settings: Settings, client: ProductClient, product_ids: list[str]
                     and next_index < batch_end):
                 save_progress(settings, batch_number, batch_start,
                               next_index, products, total_ids, ids_fingerprint)
+                heartbeat.progress(next_index, total_ids)
 
     except KeyboardInterrupt:
         if next_index == batch_end:
@@ -146,6 +148,7 @@ def _run_batch(settings: Settings, client: ProductClient, product_ids: list[str]
 
     finish_batch(settings, batch_number, batch_start, batch_end,
                  products, total_ids, ids_fingerprint)
+    heartbeat.progress(batch_end, total_ids)
     elapsed = time.perf_counter() - start_time
     print(
         f"\nCompleted batch {batch_number} | Successful: {len(products)} "
@@ -155,7 +158,9 @@ def _run_batch(settings: Settings, client: ProductClient, product_ids: list[str]
     return None
 
 
-def run_pipeline(settings: Settings) -> PipelineResult:
+def run_pipeline(settings: Settings, heartbeat: Heartbeat | None = None) -> PipelineResult:
+    if heartbeat is None:
+        heartbeat = Heartbeat(settings.heartbeat_url)
     product_ids = _load_product_ids(settings)
     total_ids = len(product_ids)
     ids_fingerprint = fingerprint_ids(product_ids)
@@ -169,7 +174,7 @@ def run_pipeline(settings: Settings) -> PipelineResult:
     client = ProductClient(settings)
     for batch_start in range(first_batch_start, total_ids, settings.batch_size):
         outcome = _run_batch(settings, client, product_ids, batch_start,
-                             checkpoint_index, ids_fingerprint)
+                             checkpoint_index, ids_fingerprint, heartbeat)
         if outcome is not None:
             return outcome
         batch_end = min(batch_start + settings.batch_size, total_ids)

@@ -16,6 +16,7 @@ Technical documentation for the Python ETL pipeline that reads product IDs from 
 | [06 — ETL service setup](06-service-setup.md) | Ubuntu WSL `systemd` + Windows Task Scheduler |
 | [07 — Installer script explained](07-install-service-script.md) | `scripts/install_service.sh`, line-by-line behavior and unit settings |
 | [08 — Recovery & troubleshooting](08-recovery.md) | Network failures, BytePlus pauses, power loss and safe recovery |
+| [09 — Monitoring](09-monitoring.md) | Healthchecks.io setup, alert behavior and live verification |
 
 ## Quick start
 
@@ -41,7 +42,7 @@ sudo systemctl status de-project-2-etl.service --no-pager
 sudo journalctl -u de-project-2-etl.service -f -o cat
 ```
 
-> **Service-name warning:** The supplied installer currently hardcodes `tiki-etl.service`, whereas the service running on the user's WSL machine is named `de-project-2-etl.service`. Do **not** execute the installer blindly on an already configured machine: it would install a **different service**. See [Service setup](06-service-setup.md).
+The installer uses `de-project-2-etl.service`. See [service setup](06-service-setup.md) for installation and updates.
 
 ## Operating principles
 
